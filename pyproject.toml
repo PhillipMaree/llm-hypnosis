@@ -1,0 +1,38 @@
+[project]
+name = "hypnosis"
+version = "0.1.0"
+description = "Tests whether hypnosis-inspired conversation leads language models to produce dream-like narratives"
+readme = "README.md"
+authors = [
+    { name = "PhillipMaree", email = "phillip.maree@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "langchain-anthropic>=1.9.3",
+    "langgraph>=1.3.6",
+    "matplotlib>=3.11.2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ty.environment]
+python-version = "3.13"
+root = [".", "./src", "./tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "src"]

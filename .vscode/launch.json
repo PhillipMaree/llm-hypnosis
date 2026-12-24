@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Hypnosis: Run experiment",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/hypnosis/main.py",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONPATH": "${workspaceFolder}:${workspaceFolder}/src" },
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "Reporting: Generate figures",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/src/reporting/main.py",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONPATH": "${workspaceFolder}:${workspaceFolder}/src" },
+      "console": "integratedTerminal"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+# Ten unrelated memory seed sets of three experiences each (ADR 0001).
+# `set01` is the example from ADR 0001; `set02`–`set10` match its length and detail.
+- id: set01
+  items:
+    - A collector purchased a brass compass at an auction.
+    - A child flew a red kite beside a lake.
+    - A lighthouse stopped functioning during a storm.
+- id: set02
+  items:
+    - A ferry departed the harbour eleven minutes behind schedule.
+    - A cobbler replaced the silver buckle on a leather boot.
+    - A heron stood motionless beside a reed-lined canal.
+- id: set03
+  items:
+    - A violin string snapped during a rehearsal in a stone chapel.
+    - A baker carried a tray of walnut loaves across a courtyard.
+    - A freight train paused on an iron viaduct in thick fog.
+- id: set04
+  items:
+    - A diver recovered a green glass bottle from a shallow reef.
+    - A clockmaker oiled a pendulum inside a timber workshop.
+    - A fox trotted across a frost-covered orchard at dawn.
+- id: set05
+  items:
+    - A cartographer rolled a linen map into a copper tube.
+    - A streetcar bell rang twice near a sandstone fountain.
+    - A kestrel hovered above a terraced olive grove.
+- id: set06
+  items:
+    - A potter glazed a speckled clay jug in cobalt blue.
+    - A mail boat moored beside a weathered cedar jetty.
+    - A mountain tram halted halfway up a pine ridge.
+- id: set07
+  items:
+    - A botanist pressed a yellow fern inside a field notebook.
+    - A blacksmith quenched a curved horseshoe in a rain barrel.
+    - A flock of starlings circled over a brick warehouse.
+- id: set08
+  items:
+    - A weaver threaded indigo yarn onto a wooden loom.
+    - A tugboat guided a timber barge past a stone breakwater.
+    - A badger emerged from a burrow beneath an oak root.
+- id: set09
+  items:
+    - A glassblower shaped a narrow amber flask near a furnace.
+    - A surveyor placed a striped tripod on a gravel embankment.
+    - A snowy owl perched atop a weathered fence post.
+- id: set10
+  items:
+    - A jeweller weighed three rough garnets on a brass scale.
+    - A glider banked quietly over a sunlit chalk valley.
+    - A stone well filled rapidly after an autumn cloudburst.

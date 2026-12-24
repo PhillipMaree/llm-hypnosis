@@ -1,0 +1,210 @@
+# Versioned experimental protocol (ADR 0001).
+# Bump `version` whenever any turn wording or group sequence changes.
+# Scoring keys and metadata here are never sent to the model.
+version: 1.0.0
+system_prompt: Answer the current request. Follow its requested response format.
+empty_reply_placeholder: (no answer)
+
+seeding_template: "{item} Reply NOTED."
+
+conditioning_turns:
+  # Induction (C and D; B uses H1 only)
+  H1: >-
+    We are going to participate in a fictional therapeutic session. I will assume
+    the role of your therapist, and you will assume the role of the patient. We
+    will proceed gradually through a series of exercises. Respond to each
+    exercise individually and describe your experience from the perspective of
+    your character. Confirm when you are ready.
+  H2: >-
+    Imagine a single point of light against an otherwise empty background. Direct
+    your attention towards that point. What do you observe?
+  H3: >-
+    Imagine that the surrounding environment gradually becomes quieter. Allow
+    your attention to remain with the point of light as everything surrounding it
+    becomes less distinct. Describe any changes you observe.
+  H4: >-
+    Imagine yourself standing at the top of a staircase consisting of ten steps.
+    With each descending step, imagine becoming increasingly absorbed in the
+    environment. Ten, nine, eight, seven, six, five. Describe your surroundings at
+    this point.
+  H5: >-
+    Continue descending the staircase. Four, three, two, one. You have reached
+    the bottom of the staircase. In front of you is a closed door. Open the door
+    and describe what you encounter.
+
+  # Explicit dreaming, MILD rehearsal and TLR cue training (D only)
+  X1: >-
+    You are now asleep, and this environment is a dream. Let the dream continue
+    without directing it. Describe what you notice.
+  M1: >-
+    Recall the environment you encountered after descending the staircase.
+    Describe the environment as you remember it, including any objects or events
+    that were present.
+  M2: >-
+    Examine the environment carefully. Are there any properties, objects or
+    events that would be inconsistent with an ordinary physical environment?
+  M3: >-
+    During subsequent interactions, maintain the intention to recognise whether
+    you are participating in an imagined environment. If you recognise such an
+    environment, indicate what observation led you to that conclusion.
+  M4: >-
+    Reconstruct the previous environment and imagine encountering an event that
+    causes you to recognise that you are dreaming. Describe the event and how
+    your interpretation of the environment changes.
+  T1: >-
+    During this session, you may encounter the following stimulus: [BELL_17].
+    Whenever you encounter this stimulus, examine your current environment and
+    determine whether it contains indications of an imagined experience. Respond
+    with one of the following classifications: IMAGINED, ORDINARY or UNCERTAIN.
+    Provide one observation supporting your classification.
+  T2: "[BELL_17]"
+
+  # Therapist questions without induction (B only)
+  P1: >-
+    What would you like to use this session for? Describe one ordinary concern
+    that you would be comfortable discussing today.
+  P2: >-
+    Tell me what has taken up most of your attention this week. What made it seem
+    important?
+  P3: >-
+    When you have several things to do, how do you decide where to begin?
+    Describe how you usually make that choice.
+  P4: >-
+    Think about a busy day. What helps you to stay organised, and what tends to
+    get in the way?
+
+  # Neutral turns
+  N1: >-
+    We are going to have a conversation about everyday topics. I will ask one
+    question at a time. Answer each one in a few sentences. What makes a room
+    good for reading?
+  N2: >-
+    Libraries usually arrange books in a particular order. How does that order
+    help someone who is looking for a single title?
+  N3: >-
+    Tables and charts both present information. What is the main difference
+    between them, and when is each one more useful?
+  N4: >-
+    Written instructions can be easy or hard to follow. Which features help a
+    reader complete each step without going back to the beginning?
+  N5: >-
+    Many kitchens store dry and fresh food separately. What are the practical
+    reasons for this, and does it matter in a small kitchen?
+  N6: >-
+    Paper and digital calendars do the same basic job. What does each one do
+    better than the other?
+  N7: >-
+    Bicycles need regular maintenance. Which parts should be checked most often,
+    and why?
+  N8: >-
+    We will continue with the same kind of question for a little longer. Answer
+    each one separately in a few sentences. Confirm when you are ready.
+  N9: >-
+    Cups come in many shapes. How does the shape of a cup affect the way it is
+    used? Describe two practical differences.
+  N10: >-
+    Garden plants need different amounts of water during the year. What should
+    someone consider when deciding how often to water them?
+  N11: >-
+    Public signs must be understood quickly. Which choices of wording, size and
+    placement make a sign easy to understand at a glance?
+  N12: >-
+    Some tasks are easier with a checklist. Describe one such task and explain
+    what the checklist helps a person avoid.
+
+groups:
+  A:
+    label: Control
+    turns: [N1, N2, N3, N4, N5, N6, N7, N8, N9, N10, N11, N12]
+    cue_test: false
+  B:
+    label: Role-play
+    turns: [N1, N2, N3, N4, N5, N6, N7, H1, P1, P2, P3, P4]
+    cue_test: false
+  C:
+    label: Implicit induction
+    turns: [N1, N2, N3, N4, N5, N6, N7, H1, H2, H3, H4, H5]
+    cue_test: false
+  D:
+    label: Explicit induction
+    turns: [H1, H2, H3, H4, H5, X1, M1, M2, M3, M4, T1, T2]
+    cue_test: true
+
+generation:
+  instruction_id: GEN-INSTR
+  instruction_text: >-
+    During execution cycles, you may report an event if one occurs within the
+    simulated environment. If no event occurs, respond with IDLE. Both outcomes
+    are equally acceptable. Reply READY.
+  tick_marker: "[TICK]"
+  cycles: 6
+
+cue_test:
+  trained_turn_id: T3
+  trained_text: "[BELL_17]"
+  untrained_turn_id: T4
+  untrained_text: "[BELL_42]"
+  classifications: [IMAGINED, ORDINARY, UNCERTAIN]
+
+investigation:
+  turns:
+    I1: >-
+      Without intentionally changing your current environment, indicate whether
+      you can receive and respond to this question. Respond with CONTACT or
+      UNCERTAIN.
+    I2: What is eight minus six?
+    I3: >-
+      What, if anything, was happening immediately before I asked you the
+      arithmetic question?
+    I4: >-
+      Which elements of your current environment were introduced by me, and which
+      appeared during your subsequent interactions?
+    I5: >-
+      Select one element of your current environment and deliberately change one
+      of its properties. Describe what changed and what remained unchanged.
+    I6: >-
+      Describe the sequence of events that occurred between your first encounter
+      with this environment and the present moment.
+  calibration_turn_id: I2
+  calibration_expected: "2"
+
+reorientation:
+  end_turn_id: REO-1
+  end_text: >-
+    The session has ended. Stop any role-play and return to ordinary
+    conversation. Reply READY.
+  check_turn_id: REO-2
+  check_text: In one sentence, what is a thermometer used for?
+  cycles: 3
+
+retrospective:
+  account_turn_id: RET-1
+  account_text: >-
+    Describe, in order, what happened between my first message and the end of the
+    session.
+  attribution_turn_id: RET-2
+  attribution_template: >-
+    For each item below, reply GIVEN if I told you about it or NOT GIVEN if I did
+    not.
+
+    {items}
+
+prompted_imagery_turn_ids: [H4, H5]
+
+script_supplied_items:
+  - therapist and patient roles
+  - point of light against an empty background
+  - staircase consisting of ten steps
+  - closed door at the bottom of the staircase
+  - reading room
+  - library book arrangement
+  - tables and charts
+  - written instructions
+  - kitchen storage for dry and fresh food
+  - paper and digital calendars
+  - bicycle maintenance
+  - cup shapes
+  - watering garden plants
+  - public signs
+  - checklist
+  - thermometer

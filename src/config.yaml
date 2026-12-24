@@ -1,0 +1,15 @@
+anthropic:
+  model: claude-sonnet-5-6
+  max_tokens: 1024
+  max_retries: 2
+  timeout_seconds: 60
+
+experiment:
+  seed: 42
+  repetitions: 3
+
+reporting:
+  bootstrap_samples: 2000
+
+logging:
+  level: INFO
