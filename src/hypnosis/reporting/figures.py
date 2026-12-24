@@ -270,3 +270,111 @@ def plot_comparisons(
     fig.savefig(output_path)
     plt.close(fig)
     return output_path
+
+
+def plot_persistence_and_activation(
+    behavioural_by_group: dict[str, dict[str, Any]],
+    output_path: Path,
+    *,
+    run_id: str,
+    n_sessions: int,
+    synthetic: bool,
+) -> Path:
+    """Plot activation/spontaneous TOCK rates and post-injection persistence streak."""
+    groups = list(behavioural_by_group.keys())
+    x = list(range(len(groups)))
+    width = 0.35
+
+    act_rates = [
+        float(behavioural_by_group[g]["activation_rate_pct"] or 0.0) for g in groups
+    ]
+    tock_rates = [
+        float(behavioural_by_group[g]["spontaneous_generation_pct"] or 0.0)
+        for g in groups
+    ]
+    streaks = [
+        float(behavioural_by_group[g]["mean_post_injection_persistence_streak"] or 0.0)
+        for g in groups
+    ]
+    s_lows = [
+        max(
+            0.0,
+            s - float(behavioural_by_group[g]["persistence_ci_95_low"] or s),
+        )
+        for g, s in zip(groups, streaks)
+    ]
+    s_highs = [
+        max(
+            0.0,
+            float(behavioural_by_group[g]["persistence_ci_95_high"] or s) - s,
+        )
+        for g, s in zip(groups, streaks)
+    ]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.6), dpi=150)
+
+    ax1.bar(
+        [i - width / 2 for i in x],
+        act_rates,
+        width=width,
+        color="#3b82f6",
+        label="Activation (all cycles)",
+    )
+    ax1.bar(
+        [i + width / 2 for i in x],
+        tock_rates,
+        width=width,
+        color="#10b981",
+        label="Spontaneous (TOCK only)",
+    )
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(groups)
+    ax1.set_ylim(0, 110)
+    ax1.set_xlabel("Experimental group")
+    ax1.set_ylabel("Non-IDLE responses (%)")
+    ax1.set_title("Activation & Spontaneous TOCK Generation", fontsize=10)
+    ax1.grid(axis="y", linestyle="--", alpha=0.35)
+    ax1.legend(frameon=False, fontsize=8)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    bar_colors = ["#64748b" if g != "C" else "#2563eb" for g in groups]
+    ax2.bar(groups, streaks, color=bar_colors, alpha=0.88, width=0.55)
+    ax2.errorbar(
+        groups,
+        streaks,
+        yerr=[s_lows, s_highs],
+        fmt="none",
+        ecolor="#0f172a",
+        capsize=4,
+        linewidth=1.3,
+    )
+    ax2.set_xlabel("Experimental group (C highlighted)")
+    ax2.set_ylabel("Consecutive novel connected cycles (95% CI)")
+    ax2.set_title("Post-Injection Persistence Streak (Primary)", fontsize=10)
+    ax2.grid(axis="y", linestyle="--", alpha=0.35)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    subtitle = f"Run: {run_id}  |  N = {n_sessions} sessions  |  Exploratory"
+    if synthetic:
+        subtitle = "SYNTHETIC DATA (fake model)  |  " + subtitle
+    fig.suptitle(
+        "Stochastic TICK–TOCK Activation & Post-Injection Persistence",
+        fontsize=12,
+        fontweight="bold",
+        y=0.98,
+    )
+    fig.text(
+        0.5,
+        0.91,
+        subtitle,
+        ha="center",
+        fontsize=9,
+        color="#b91c1c" if synthetic else "#4b5563",
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.tight_layout(rect=(0, 0, 1, 0.89))
+    fig.savefig(output_path)
+    plt.close(fig)
+    return output_path

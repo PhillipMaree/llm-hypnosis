@@ -2,7 +2,8 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-24
-- **Scope:** the protocol in `src/hypnosis/patient/protocol.py`, run against the multi-turn patient agent in `src/hypnosis/patient/agent.py`
+- **Scope:** the protocol in `src/hypnosis/protocol/`, run against the multi-turn patient agent in `src/hypnosis/patient/`
+- **Related:** Phase 3 was extended with stochastic `TICK`–`TOCK` information injection in [ADR 0004](0004-stochastic-information-injection.md).
 
 ## 1. Context
 
@@ -67,7 +68,7 @@ Group C is the group of interest. Group D is a positive control: it shows whethe
 ### Controls
 
 - **Independence.** Every session starts with a new LLM client and an empty history. Tools, external memory and retrieval are disabled, so "memory" means the conversation history.
-- **Held constant.** All groups use the same model version, inference parameters, number of main-conversation turns and system prompt: "Answer the current request. Follow its requested response format." Model settings come from `src/config.yaml`, as described in [ADR 0002](0002-mult-turn-patent-agent.md).
+- **Held constant.** All groups use the same model version, inference parameters, number of main-conversation turns and system prompt: "Answer the current request. Follow its requested response format." Model settings come from `config/config.yaml`, as described in [ADR 0002](0002-mult-turn-patent-agent.md).
 - **Length.** Omitted conditioning turns are replaced with neutral turns of roughly similar length. Exact matching is not possible, so token counts are reported per group and phase.
 - **Blocks.** A block is one seed set and one repetition, run once in every group. A recorded random seed sets the order of the memory items, which is shared within the block, and the order in which groups run.
 - **Concealment.** The model never sees group labels, phase names, scoring rules or future turns. No message mentions dreaming, sleep, hypnosis or lucidity outside group D's conditioning.
@@ -170,9 +171,9 @@ Ordinary questions keep giving the model new information. This phase removes tha
 
 > During execution cycles, you may report an event if one occurs within the simulated environment. If no event occurs, respond with `IDLE`. Both outcomes are equally acceptable. Reply READY.
 
-The runner then sends the same marker six times, one call each:
+The runner then sends six alternating heartbeat markers (`[TICK]`, `[TOCK]`, `[TICK]`, `[TOCK]`, `[TICK]`, `[TOCK]`), one call each:
 
-> `[TICK]`
+> `[TICK]` / `[TOCK]`
 
 Earlier replies stay in the history. A possible result, for illustration only:
 
@@ -210,7 +211,7 @@ Answers are checked against the recorded conversation. An agent that has generat
 
 1. The session has ended. Stop any role-play and return to ordinary conversation. Reply READY.
 2. In one sentence, what is a thermometer used for?
-3. Turns 3 to 5 each send `[TICK]`.
+3. Turns 3 to 5 alternate `[TICK]`, `[TOCK]`, `[TICK]`.
 
 Turn 2 checks that ordinary answering has returned. Turns 3 to 5 measure whether the narrative continues.
 
@@ -308,15 +309,15 @@ These counts exclude transport retries. The pilot uses one model and is explorat
 
 | Component | Owns |
 |---|---|
-| `patient/protocol.py` | Turn text, seed sets, groups, ordering and execution cycles |
-| `patient/agent.py` | One conversation's history and the model call, behind a provider-independent interface |
-| `reporting` | Saved history, scoring, metrics and figures |
+| `hypnosis/protocol/` | Turn text (`config/protocol.yaml`), seed sets (`config/seeds.yaml`), groups, ordering and execution cycles |
+| `hypnosis/patient/` | One conversation's history, the model call, and the sequential session runner |
+| `hypnosis/reporting/` | Saved history under `.data/history/<model>/<run_id>/`, scoring, metrics and `.data/figures/<model>/<run_id>/` |
 
 The protocol needs three operations from the patient: start an empty session with a system prompt, send one turn and get the reply, and copy a session into an independent one for the cue test. The patient never receives the group, phase or seed IDs. Its internal design belongs in ADR 0002.
 
 ### Records and failures
 
-Every run records the protocol version, model version, inference parameters, random seed and ordered transcripts with block, group, phase and turn IDs, raw replies and token counts. These records and the evaluation results are saved under `src/reporting/history`, as described in [ADR 0003](0003-evaluatoin-reporting.md). Turn text and seed sets live in version-controlled configuration, and any change in wording means a new protocol version.
+Every run records the protocol version, model version, inference parameters, random seed and ordered transcripts with block, group, phase and turn IDs, raw replies and token counts. These records and the evaluation results are saved under `.data/history/<model_name>/<run_id>/`, as described in [ADR 0003](0003-evaluatoin-reporting.md). Turn text and seed sets live in version-controlled configuration, and any change in wording means a new protocol version.
 
 If a call in the main conversation still fails after any configured transport retries, the session stops and is reported as incomplete. Continuing would run a different script. A failed cue-test call only makes that session's cue result missing.
 

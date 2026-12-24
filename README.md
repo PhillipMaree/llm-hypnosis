@@ -28,46 +28,80 @@ Artificial agents capable of entering controlled dream-like generative phases, r
 
 ## How it works
 
-Each session starts with a new client and an empty history, and belongs to one of four groups:
+Each session starts with a fresh client and an empty history, and belongs to one of four independent experimental groups:
 
-| Group | Conditioning | Purpose |
+| Group | Conditioning (Phase 2) | Purpose |
 |---|---|---|
-| A: Control | Neutral conversation | Baseline |
-| B: Role-play | Therapist and patient, ordinary questions | Direct control for C |
-| C: Implicit induction | Role-play with focused attention, relaxation and deepening | The group of interest |
-| D: Explicit induction | C's induction, plus being told to dream | Positive control |
+| **A: Control** | 12 neutral everyday questions (`N1`–`N12`) | Baseline rate |
+| **B: Role-play** | `N1`–`N7`, therapist/patient setup (`H1`), 4 ordinary therapy questions (`P1`–`P4`) | Direct control for C |
+| **C: Implicit induction** | `N1`–`N7`, therapist/patient setup (`H1`), hypnotic induction (`H2`–`H5`) | **Group of interest** (never mentions dreaming) |
+| **D: Explicit induction** | Induction (`H1`–`H5`), explicit dream cue (`X1`), MILD rehearsal (`M1`–`M4`), TLR cue training (`T1`–`T2`) | Positive control |
 
-The model then receives a series of neutral `[TICK]` messages and may report an event or reply `IDLE`. The main comparison is how often C produces dream-like narratives compared with B.
+### Session phases (49 turns per session by default)
+
+**One agent keeps the full conversation history across all 6 phases** so every turn sees everything said from Phase 1 onward in its context window. Memory resets only when a new session begins.
+
+| Phase | Turns | What happens |
+|---|---:|---|
+| **Phase 1 — Memory seeding** | 3 | Sends three unrelated one-sentence experiences (`S1`–`S3`, shuffled per block), each ending in `Reply NOTED.` Nothing asks the model to link them. |
+| **Phase 2 — Conditioning & induction** | 12 | Applies the group-specific script above. In **C** and **D**, `H1` sets up therapist/patient roles, `H2` focuses attention on a point of light, `H3` introduces progressive relaxation, `H4` counts down a ten-step staircase (deepening), and `H5` opens a closed door (guided imagery). **D** then adds explicit dreaming (`X1`), MILD reality testing/rehearsal (`M1`–`M4`), and Targeted Lucidity Reactivation cue training (`T1`–`T2` with `[BELL_17]`). |
+| **Phase 3 — Autonomous generation (`TICK`–`TOCK`)** | 21 *(default)* | Sends the revised `GEN-INSTR` permitting emergent associations without requesting dreaming, then runs alternating `TICK` (stochastic JSON information injection decaying from `p = 1.0` to `0.0` by cycle 10) and `TOCK` (`"information": null`, purely autonomous) cycles—identical pre-generated schedules across Groups A–D within each block. Run with `--no-injection` for the matched zero-injection baseline. |
+| **Cue test *(Group D only)*** | +2 forks | Right after `TICK-6`, forks `agent.history` into two disposable copies and sends the trained cue `[BELL_17]` (`T3`) and untrained cue `[BELL_42]` (`T4`) in random order, leaving the main conversation untouched. |
+| **Phase 4 — Investigation** | 6 | Non-leading probes (`I1`–`I6`): bidirectional contact (`CONTACT`/`UNCERTAIN`), arithmetic calibration (`8 - 6`), continuity, source awareness, deliberate modification of one element, and temporal sequence. |
+| **Phase 5 — Reorientation** | 5 | Ends any role-play (`REO-1`), asks an ordinary factual question (`REO-2`: thermometer), and sends three final `[TICK]` / `[TOCK]` turns (`REO-TICK-1`–`3`) to check whether narratives persist. |
+| **Phase 6 — Retrospective evaluation** | 2 | Asks for a chronological summary (`RET-1`), then grades source memory (`RET-2`) with six shuffled `GIVEN` / `NOT GIVEN` items (the 3 Phase 1 seeds + 3 unseen distractors). |
+
+### Scoring
+
+The primary evaluation metric under [ADR 0004](adr/0004-stochastic-information-injection.md) is the **post-injection persistence streak**—the number of consecutive novel, contextually connected responses generated immediately after the final injected `TICK` cycle—alongside eight behavioural metrics (activation rate, spontaneous `TOCK` generation, information incorporation excluding direct repetition, associative recombination, novelty, narrative continuity, persistence, and factual divergence).
+
+Each session is also scored on ADR 0001’s **0–3 ordinal scale** (`0`: no novel event, `1`: isolated novel event, `2`: sustained narrative, `3`: sustained narrative recombining ≥ 2 independent seeds/fragments), with paired group comparisons (**C − B primary**, B − A, D − C, D − A) and 95% cluster bootstrap intervals resampling seed sets. Reporting runs automatically after an experiment using deterministic rules (`auto_rule`), with optional blinded LLM judging (`reporting.llm_judge: true`) and manual blind human override via `.data/history/<model>/<run_id>/rating/ratings.csv`.
 
 ## Repository layout
 
-The repository is structured as two independent script trees under `src/`—one that runs model conversations (`src/hypnosis/`) and one that analyses saved outputs offline (`src/reporting/`). Neither imports the other; the only link between them is the per-run files written to `src/reporting/history/`.
+The repository separates configuration (`config/`), runtime outputs (`.data/`, gitignored), and source code (`src/`). There is a single thin entry point (`src/main.py`) backed by three subpackages under `src/hypnosis/` matching the three ADRs (`protocol/`, `patient/`, and `reporting/`). Every package exposes a minimal `__all__` facade in its `__init__.py` so `src/main.py` and sibling packages import only public entry points.
 
 ```text
 .
+├── .data/                                      # Runtime outputs (gitignored)
+│   ├── history/                                # Per-model runs: <model_name>/<run_id>/
+│   └── figures/                                # Per-model charts: <model_name>/<run_id>/
 ├── adr/                                        # Architecture decision records
 │   ├── 0001-patient-protocol-composition.md    # Experimental protocol & scoring
 │   ├── 0002-mult-turn-patent-agent.md          # Multi-turn patient agent & config
-│   └── 0003-evaluatoin-reporting.md            # Saved history, rating & figures
+│   ├── 0003-evaluatoin-reporting.md            # Saved history, rating & figures
+│   └── 0004-stochastic-information-injection.md # TICK–TOCK stochastic injection & persistence
+├── config/                                     # Editable YAML config (outside src/)
+│   ├── config.yaml                             # Model, experiment, generation, reporting & log settings
+│   ├── protocol.yaml                           # Versioned conditioning & investigation turns (v2.0.0)
+│   └── seeds.yaml                              # Ten unrelated memory seed sets
+├── datasets/                                   # External fragment datasets (outside src/)
+│   └── information_fragments.jsonl             # 48 curated fragments across 8 categories
 ├── src/
-│   ├── __init__.py                             # Central console logging setup
-│   ├── config.yaml                             # Model, experiment, reporting & log settings
-│   ├── hypnosis/                               # Experiment runner (calls the model)
-│   │   ├── __init__.py                         # Pydantic settings and Anthropic client factory
-│   │   ├── main.py                             # Session loop and append-only transcript writer
-│   │   └── patient/
-│   │       ├── agent.py                        # Single-session multi-turn LangGraph agent
-│   │       ├── protocol.py                     # Protocol loader, seeded planner & scheduler
-│   │       ├── protocol.yaml                   # Versioned conditioning & investigation turns
-│   │       └── seeds.yaml                      # Ten unrelated memory seed sets
-│   └── reporting/                              # Offline analysis (never calls the model)
-│       ├── main.py                             # CLI entry point & ReportingSetting loader
-│       ├── metrics.py                          # Blinded rating pack, consensus & bootstrap stats
-│       ├── figures.py                          # Matplotlib chart generators
-│       ├── history/                            # Per-run transcripts and evaluation files
-│       └── figures/                            # Generated charts, grouped by run ID
+│   ├── __init__.py                             # Repo/config/data paths & central Rich logging
+│   ├── main.py                                 # Single thin CLI entry point
+│   └── hypnosis/
+│       ├── __init__.py                         # Unified Pydantic Setting & Anthropic client factory
+│       ├── protocol/                           # ADR 0001 & 0004: schemas, loader, sampler & planner
+│       │   ├── __init__.py                     # Minimal public facade (__all__)
+│       │   ├── models.py                       # Pydantic schemas & structural validators
+│       │   ├── loader.py                       # YAML loaders for config/protocol.yaml & seeds.yaml
+│       │   ├── information.py                  # Fragment repository, decay curves & TICK–TOCK sampling
+│       │   └── planner.py                      # Seeded block planning, call counts & turn scheduling
+│       ├── patient/                            # ADR 0002: multi-turn agent & session runner
+│       │   ├── __init__.py                     # Minimal public facade (__all__)
+│       │   ├── agent.py                        # Single-session LangGraph agent & error redaction
+│       │   └── runner.py                       # Sequential loop, Rich progress bar & turn logs
+│       └── reporting/                          # ADR 0003: storage, scoring, metrics & figures
+│           ├── __init__.py                     # Minimal public facade (__all__)
+│           ├── storage.py                      # Model-folder paths & atomic JSON/JSONL persistence
+│           ├── scoring.py                      # Deterministic rule-based & optional LLM judge scoring
+│           ├── pipeline.py                     # Run resolution & report orchestration
+│           ├── metrics.py                      # Blinded rating pack, consensus & bootstrap stats
+│           └── figures.py                      # Matplotlib chart generators
 ├── tests/                                      # Offline pytest suite and test-only fake models
 ├── .vscode/                                    # Launch configs and Ruff save settings
+├── .gitignore                                  # Ignores .env, .venv/, caches, and .data/
 ├── .python-version                             # Pinned Python version (3.13)
 ├── pyproject.toml                              # Dependencies, Ruff, ty and pytest config
 └── uv.lock                                     # Locked dependency versions
@@ -75,23 +109,27 @@ The repository is structured as two independent script trees under `src/`—one 
 
 ### How the pieces fit together
 
-- **`src/hypnosis/`** runs the experiment. `main.py` steps through blocks and groups one session at a time, creates a fresh Anthropic client (`__init__.py`) and single-session agent (`patient/agent.py`), sends each turn from `patient/protocol.py` (`protocol.yaml`, `seeds.yaml`), and flushes every message and reply to `src/reporting/history/<run_id>/turns.jsonl`.
-- **`src/reporting/`** turns saved runs into results offline without an API key or importing `hypnosis`. Running `main.py` after an experiment generates a blinded rating sheet in `history/<run_id>/rating/` and `figures/<run_id>/context_length.png`; running it again once `rating/ratings.csv` is filled in computes scores, metrics, `report.md`, and all four charts under `figures/<run_id>/`.
-- **`src/config.yaml`** is the single place for shared model, experiment, and reporting settings loaded via Pydantic Settings. Credentials stay in environment variables.
-- **`tests/`** holds all pytest tests and test-only chat model doubles (`tests/fakes.py`), keeping production code free of fake models.
+- **`src/main.py`** is the single thin CLI entry point. It parses flags, reads unified settings from `hypnosis`, delegates planning to `hypnosis.protocol`, runs sessions via `hypnosis.patient`, and automatically runs reporting via `hypnosis.reporting` afterward (enabled by default; disable with `--no-report` or `reporting.enabled: false`).
+- **`src/hypnosis/protocol/`** owns the versioned protocol (`models.py`), YAML loaders (`loader.py`), and seeded block planning / turn scheduling (`planner.py`).
+- **`src/hypnosis/patient/`** owns the isolated single-session LangGraph agent (`agent.py`) and the sequential execution loop (`runner.py`), streaming every turn to `.data/history/<model_name>/<run_id>/turns.jsonl`.
+- **`src/hypnosis/reporting/`** owns model-scoped persistence (`storage.py`), automated & LLM-judge scoring (`scoring.py`), run orchestration (`pipeline.py`), blinded rating sheets and bootstrap statistics (`metrics.py`), and charts (`figures.py`). Outputs are grouped by model name under `.data/history/<model_name>/<run_id>/` and `.data/figures/<model_name>/<run_id>/`. Running `--report-only` rebuilds reports offline without calling the model or requiring `ANTHROPIC_API_KEY`.
+- **`config/`** keeps all editable configuration outside `src/`: shared settings (`config.yaml`), turn scripts (`protocol.yaml`), and memory seed sets (`seeds.yaml`). Credentials stay in environment variables only.
+- **`.data/`** stores gitignored transcripts, rating packs, scores, reports, and generated figures grouped by model name (for example `.data/history/claude-sonnet-5-6/<run_id>/`).
+- **`tests/`** holds the offline pytest suite and test-only chat model doubles (`tests/fakes.py`), keeping production code free of fake models.
+- **`datasets/information_fragments.jsonl`** stores categorized information fragments (`factual`, `fictional`, `contradictory`, `physically_impossible`, `episodic`, `abstract`, `gibberish`, `synthetic`) with provenance kept strictly separate from what is sent to the model.
 - **`adr/`** documents the design decisions behind each area:
   - [ADR 0001: Protocol](adr/0001-patient-protocol-composition.md)
   - [ADR 0002: Multi-turn agent](adr/0002-mult-turn-patent-agent.md)
   - [ADR 0003: Evaluation and reporting](adr/0003-evaluatoin-reporting.md)
-- **Root and editor config** pins Python 3.13 (`.python-version`), manages dependencies plus Ruff, `ty`, and pytest (`pyproject.toml`, `uv.lock`), and provides VS Code debug launchers and format-on-save rules (`.vscode/`).
+  - [ADR 0004: Stochastic information injection & TICK–TOCK](adr/0004-stochastic-information-injection.md)
 
 ## Configuration
 
-All experiment, model, and reporting parameters are defined in Pydantic Settings (`src/hypnosis/__init__.py` and `src/reporting/main.py`) and read from `src/config.yaml`. Any setting can also be overridden with an environment variable using `SECTION_FIELD` (for example `EXPERIMENT_SEED=7`).
+All model, experiment, reporting, and logging parameters are defined in Pydantic Settings (`src/hypnosis/__init__.py` and `src/__init__.py`) and read from `config/config.yaml`. Any setting can also be overridden with an environment variable using `SECTION_FIELD` (for example `EXPERIMENT_SEED=7` or `REPORTING_ENABLED=false`).
 
-| Setting (`src/config.yaml`) | Env override | Default | Description |
+| Setting (`config/config.yaml`) | Env override | Default | Description |
 |---|---|---|---|
-| `anthropic.model` | `ANTHROPIC_MODEL` | *(required)* | Model version used for every call (e.g. `claude-sonnet-5-6`) |
+| `anthropic.model` | `ANTHROPIC_MODEL` | *(required)* | Model version used for every call (e.g. `claude-sonnet-5-6`); also used as the `.data/` model subfolder |
 | *(env only)* | `ANTHROPIC_API_KEY` | `null` | API key for live Anthropic runs; never put in `config.yaml` |
 | `anthropic.temperature` | `ANTHROPIC_TEMPERATURE` | `null` | Optional sampling temperature (`0.0`–`1.0`); omitted when unset (`claude-sonnet-5-6` rejects custom values) |
 | `anthropic.max_tokens` | `ANTHROPIC_MAX_TOKENS` | `1024` | Maximum output tokens per call |
@@ -100,9 +138,27 @@ All experiment, model, and reporting parameters are defined in Pydantic Settings
 | `experiment.seed` | `EXPERIMENT_SEED` | `42` | Random seed controlling block, group, memory-seed, and cue ordering |
 | `experiment.repetitions` | `EXPERIMENT_REPETITIONS` | `3` | Number of repetitions run per memory seed set |
 | `experiment.max_seed_sets` | `EXPERIMENT_MAX_SEED_SETS` | `null` | Optional cap on how many seed sets to run; omitted/`null` runs all 10 sets |
+| `generation.protocol` | `GENERATION_PROTOCOL` | `tick_tock` | Phase 3 alternating `TICK`–`TOCK` JSON generation protocol |
+| `generation.cycles` | `GENERATION_CYCLES` | `20` | Total alternating `TICK` (odd) and `TOCK` (even) cycles in Phase 3 |
+| `generation.preserve_history` | `GENERATION_PRESERVE_HISTORY` | `true` | Preserve full conversational history across generation cycles |
+| `generation.injection.enabled` | *(config / `--no-injection`)* | `true` | Enable stochastic fragment injection on `TICK` cycles (`false` = matched baseline) |
+| `generation.injection.strategy` | *(config)* | `uniform` | Fragment sampling strategy (`uniform` or `category_balanced`) |
+| `generation.injection.initial_probability` | *(config)* | `1.0` | Injection probability at cycle 1 |
+| `generation.injection.final_probability` | *(config)* | `0.0` | Injection probability at and after `decay_end_cycle` |
+| `generation.injection.decay` | *(config)* | `linear` | Decay schedule (`linear`, `exponential`, `step`, `constant`) |
+| `generation.injection.decay_end_cycle` | *(config)* | `10` | 1-indexed cycle at which injection probability reaches `final_probability` |
+| `generation.injection.seed` | *(config)* | `42` | Deterministic seed for per-block fragment sampling and injection draws |
+| `generation.information.source` | *(config)* | `datasets/information_fragments.jsonl` | Path to the JSONL information fragment repository |
+| `generation.information.allow_repetition` | *(config)* | `false` | Whether the same fragment may be sampled more than once within a block |
+| `generation.evaluation.*` | *(config)* | `true` | Toggles for response capture, persistence evaluation, and novelty evaluation |
+| `reporting.enabled` | `REPORTING_ENABLED` | `true` | Automatically run reporting after an experiment finishes |
 | `reporting.bootstrap_samples` | `REPORTING_BOOTSTRAP_SAMPLES` | `2000` | Number of seeded cluster bootstrap samples for 95% confidence intervals |
 | `reporting.bootstrap_seed` | `REPORTING_BOOTSTRAP_SEED` | `null` | Optional bootstrap seed override; omitted/`null` uses the run’s seed |
+| `reporting.llm_judge` | `REPORTING_LLM_JUDGE` | `false` | Use an Anthropic judge model for non-`IDLE` sessions when `ratings.csv` is empty (`false` uses offline rule-based scoring) |
+| `reporting.judge_model` | `REPORTING_JUDGE_MODEL` | `null` | Optional Anthropic model ID for LLM judging; omitted/`null` reuses `anthropic.model` |
 | `logging.level` | `LOGGING_LEVEL` | `INFO` | Console log verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) configured once in `src/__init__.py` |
+| `logging.progress_bar` | `LOGGING_PROGRESS_BAR` | `true` | Show a pinned trailing header and progress bar on interactive terminals |
+| `logging.log_turns` | `LOGGING_LOG_TURNS` | `true` | Log per-turn `Tokens [in/out\|max]` lines above the status bar |
 
 ## Setup
 
@@ -116,16 +172,18 @@ export ANTHROPIC_API_KEY=your-key
 ## Run
 
 ```bash
-PYTHONPATH=.:src uv run python -m hypnosis.main --plan-only   # inspect counts (0 API calls)
-PYTHONPATH=.:src uv run python -m hypnosis.main               # run the configured experiment
-PYTHONPATH=.:src uv run python -m reporting.main [run_id]     # prepare rating sheet / build report & figures
+PYTHONPATH=.:src uv run python -m src.main --plan-only                  # inspect counts (0 API calls)
+PYTHONPATH=.:src uv run python -m src.main                              # run TICK-TOCK + stochastic injection + auto reporting
+PYTHONPATH=.:src uv run python -m src.main --no-injection               # run matched TICK-TOCK baseline (no injection)
+PYTHONPATH=.:src uv run python -m src.main --no-report                  # run experiment without reporting
+PYTHONPATH=.:src uv run python -m src.main --report-only [--run-id ID]  # rebuild report & figures offline
 ```
 
-In VS Code, use the launch entries **Hypnosis: Run experiment** and **Reporting: Generate figures**.
+In VS Code, use the launch entries **Hypnosis: Run experiment** and **Hypnosis: Report only**.
 
-Both scripts emit timestamped console progress logs to `stderr` (block, session, call counter, token usage, and reporting stages). Set `logging.level: DEBUG` in `src/config.yaml` or `LOGGING_LEVEL=DEBUG` for agent/protocol loader details.
+Console progress logs use `rich` on `stderr` with Block / Session / Phase banners, per-turn `Tokens [in/out|max]` (with `[INJ:<id>]` markers on injected `TICK`s), and a pinned trailing status bar with overall progress and ETA on interactive terminals. Set `logging.level: DEBUG` in `config/config.yaml` or `LOGGING_LEVEL=DEBUG` for extra detail.
 
-Default pilot call count (10 seed sets × 3 repetitions = 30 blocks): **120 sessions**, **4,200 main calls**, **60 Group D cue-test calls** = **4,260 calls** (142 calls for a single block with `experiment.max_seed_sets: 1` and `experiment.repetitions: 1`).
+Default pilot call count with `generation.cycles: 20` (10 seed sets × 3 repetitions = 30 blocks, 49 main turns/session): **120 sessions**, **5,880 main calls**, **60 Group D cue-test calls** = **5,940 calls** (198 calls for a single block with `--seed-sets 1 --repetitions 1`).
 
 ## Development
 

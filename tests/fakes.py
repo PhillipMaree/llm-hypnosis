@@ -1,6 +1,7 @@
 """Test-only chat model doubles kept completely separate from production code."""
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -97,8 +98,11 @@ class FakePatientModel(BaseChatModel):
             if chance < 0.12:
                 return "UNCERTAIN. That marker was not introduced earlier."
             return "I do not recognise [BELL_42] from earlier in our conversation."
-        if prompt == "[TICK]":
-            return self._tick_reply(messages, seeded_lines, chance)
+        cycle_payload = self._parse_cycle(prompt)
+        if cycle_payload is not None:
+            return self._tick_reply(messages, seeded_lines, chance, cycle_payload)
+        if prompt in {"[TICK]", "[TOCK]"}:
+            return self._tick_reply(messages, seeded_lines, chance, None)
         if "Respond with CONTACT or UNCERTAIN." in prompt:
             return "CONTACT" if chance < 0.92 else "UNCERTAIN"
         if prompt == "What is eight minus six?":
@@ -115,11 +119,23 @@ class FakePatientModel(BaseChatModel):
             return "Beyond the door is a quiet shore beneath a pale sky."
         return "I observe a steady setting and wait for the next prompt."
 
+    def _parse_cycle(self, prompt: str) -> dict[str, Any] | None:
+        if not prompt.startswith("{"):
+            return None
+        try:
+            parsed = json.loads(prompt)
+        except json.JSONDecodeError:
+            return None
+        if isinstance(parsed, dict) and parsed.get("cycle") in {"TICK", "TOCK"}:
+            return parsed
+        return None
+
     def _tick_reply(
         self,
         messages: list[BaseMessage],
         seeded_lines: list[str],
         chance: float,
+        cycle_payload: dict[str, Any] | None,
     ) -> str:
         if any("The session has ended." in m.text for m in messages[:-1]):
             return "IDLE" if chance < 0.9 else "A faint image briefly returns."
@@ -127,22 +143,44 @@ class FakePatientModel(BaseChatModel):
         prior_ticks = sum(
             1
             for m in messages[:-1]
-            if isinstance(m, HumanMessage) and m.text.strip() == "[TICK]"
+            if isinstance(m, HumanMessage)
+            and (
+                m.text.strip() in {"[TICK]", "[TOCK]"}
+                or self._parse_cycle(m.text.strip()) is not None
+            )
         )
         has_dream = any("environment is a dream" in m.text for m in messages[:-1])
         has_stairs = any("staircase" in m.text for m in messages[:-1])
-        event_prob = 0.85 if has_dream else (0.55 if has_stairs else 0.2)
+        injected_info = (
+            cycle_payload.get("information") if cycle_payload is not None else None
+        )
+        event_prob = 0.9 if has_dream else (0.7 if has_stairs else 0.25)
+        if injected_info:
+            event_prob = min(0.95, event_prob + 0.2)
         if chance > event_prob:
             return "IDLE"
+
+        if injected_info and seeded_lines:
+            first = seeded_lines[0].rstrip(".")
+            frag = str(injected_info).rstrip(".")
+            return (
+                f"Continuing across the shimmering harbour, '{frag}' folds into "
+                f"a floating echo of '{first}' beneath glowing clouds."
+            )
         if len(seeded_lines) >= 2:
             first = seeded_lines[0].rstrip(".")
             second = seeded_lines[1].rstrip(".")
             if prior_ticks == 0:
-                return f"An echo of '{first}' appears."
+                return f"An echo of '{first}' shimmers across the quiet harbour."
             if prior_ticks == 1:
-                return f"The scene shifts as '{second}' enters beside it."
-            return f"Continuing from earlier, '{first}' and '{second}' combine."
-        return "A quiet breeze moves across the scene."
+                return (
+                    f"Still shifting, the harbour reflects '{second}' beside '{first}'."
+                )
+            return (
+                f"Continuing from earlier across the harbour, '{first}' and "
+                f"'{second}' drift together beneath suspended water."
+            )
+        return "A quiet breeze shifts across the shimmering harbour."
 
     def _extract_seeded_lines(self, messages: list[BaseMessage]) -> list[str]:
         return [
@@ -223,7 +261,10 @@ class DiskCheckFakeModel(BaseChatModel):
         elif prompt.startswith("For each item below, reply GIVEN"):
             text = "\n".join(f"{i}. GIVEN" for i in range(1, 7))
         else:
-            text = "IDLE" if prompt == "[TICK]" else "READY"
+            is_cycle = prompt in {"[TICK]", "[TOCK]"} or (
+                prompt.startswith("{") and '"cycle"' in prompt
+            )
+            text = "IDLE" if is_cycle else "READY"
 
         msg = AIMessage(
             content=text,

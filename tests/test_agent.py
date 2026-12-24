@@ -9,7 +9,7 @@ from fakes import RecordingChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from hypnosis import Anthropic, Setting, get_anthropic_client
-from hypnosis.patient.agent import (
+from hypnosis.patient import (
     EMPTY_REPLY_PLACEHOLDER,
     create_agent,
     describe_error,
@@ -208,8 +208,6 @@ def test_settings_load_yaml_and_env_without_exposing_secret(
 def test_experiment_and_reporting_optional_settings_default_to_none(
     tmp_path: Path,
 ) -> None:
-    from reporting.main import ReportingSetting
-
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(
         "anthropic:\n"
@@ -222,21 +220,19 @@ def test_experiment_and_reporting_optional_settings_default_to_none(
         encoding="utf-8",
     )
 
-    class TempExpSetting(Setting):
+    class TempSetting(Setting):
         model_config = {**Setting.model_config, "yaml_file": cfg_file}
 
-    class TempRepSetting(ReportingSetting):
-        model_config = {**ReportingSetting.model_config, "yaml_file": cfg_file}
-
-    exp = TempExpSetting()
-    assert exp.experiment.seed == 99
-    assert exp.experiment.repetitions == 2
-    assert exp.experiment.max_seed_sets is None
-    assert exp.anthropic.temperature is None
-
-    rep = TempRepSetting()
-    assert rep.reporting.bootstrap_samples == 500
-    assert rep.reporting.bootstrap_seed is None
+    loaded = TempSetting()
+    assert loaded.experiment.seed == 99
+    assert loaded.experiment.repetitions == 2
+    assert loaded.experiment.max_seed_sets is None
+    assert loaded.anthropic.temperature is None
+    assert loaded.reporting.enabled is True
+    assert loaded.reporting.bootstrap_samples == 500
+    assert loaded.reporting.bootstrap_seed is None
+    assert loaded.reporting.llm_judge is False
+    assert loaded.reporting.judge_model is None
 
 
 def test_central_logging_setting_and_idempotent_setup(
@@ -246,13 +242,22 @@ def test_central_logging_setting_and_idempotent_setup(
 
     import src
 
+    assert src.CONFIG_PATH == src.CONFIG_DIR / "config.yaml"
+    assert src.DATA_DIR == src.REPO_ROOT / ".data"
+
     cfg_file = tmp_path / "config.yaml"
-    cfg_file.write_text("logging:\n  level: debug\n", encoding="utf-8")
+    cfg_file.write_text(
+        "logging:\n  level: debug\n  progress_bar: false\n  log_turns: false\n",
+        encoding="utf-8",
+    )
 
     class TempLogSetting(src.LoggingSetting):
         model_config = {**src.LoggingSetting.model_config, "yaml_file": cfg_file}
 
-    assert TempLogSetting().logging.level == "DEBUG"
+    loaded = TempLogSetting()
+    assert loaded.logging.level == "DEBUG"
+    assert loaded.logging.progress_bar is False
+    assert loaded.logging.log_turns is False
 
     monkeypatch.setenv("LOGGING_LEVEL", "warning")
     assert TempLogSetting().logging.level == "WARNING"

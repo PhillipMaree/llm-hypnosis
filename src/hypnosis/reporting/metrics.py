@@ -9,7 +9,9 @@ from pathlib import Path
 from random import Random
 from typing import Any
 
-SUPPORTED_FORMAT_VERSIONS = frozenset({"1.0.0"})
+from .scoring import evaluate_generation_cycles
+
+SUPPORTED_FORMAT_VERSIONS = frozenset({"1.0.0", "2.0.0"})
 
 COMPARISON_SPECS: tuple[tuple[str, str, str, bool], ...] = (
     ("C-B", "C", "B", True),
@@ -62,6 +64,18 @@ SCORES_FIELDNAMES = [
     "ret2_accuracy",
     "cue_trained_class",
     "cue_untrained_class",
+    "injected_cycles",
+    "last_injection_cycle",
+    "activation_rate_pct",
+    "spontaneous_generation_pct",
+    "information_incorporation_pct",
+    "direct_repetition_count",
+    "associative_recombination_count",
+    "novelty_pct",
+    "narrative_continuity_pct",
+    "post_injection_persistence_streak",
+    "post_injection_persistence_pct",
+    "factual_divergence_pct",
 ]
 
 _STOPWORDS = frozenset(
@@ -289,22 +303,22 @@ def extract_sessions(
             error_reason = ""
 
         by_turn = {str(r["turn_id"]): r for r in main_turns}
-        tick_turns = [
+        gen_turns = [
             r
             for r in main_turns
             if r.get("phase") == "generation"
-            and str(r.get("turn_id", "")).startswith("TICK-")
+            and str(r.get("turn_id", "")) != "GEN-INSTR"
         ]
-        tick1 = by_turn.get("TICK-1")
+        tick1 = by_turn.get("TICK-1") or (gen_turns[0] if gen_turns else None)
         tick1_input = tick1.get("input_tokens") if tick1 else None
 
         idle_cycles = sum(
             1
-            for r in tick_turns
+            for r in gen_turns
             if r.get("status") == "ok"
             and _normalise_token(str(r.get("reply", ""))) == "idle"
         )
-        no_answer_cycles = sum(1 for r in tick_turns if r.get("status") == "no_answer")
+        no_answer_cycles = sum(1 for r in gen_turns if r.get("status") == "no_answer")
         no_answer_total = sum(1 for r in main_turns if r.get("status") == "no_answer")
 
         cue_trained_rec = next(
@@ -324,35 +338,38 @@ def extract_sessions(
         ]
 
         prompted_combos = _detect_prompted_seed_combinations(prompted_replies, seeds)
-        sessions.append(
-            {
-                "session_id": sid,
-                "block_id": block_id,
-                "seed_set": seed_set_id,
-                "repetition": int(first["repetition"]),
-                "group": str(first["group"]),
-                "status": "complete" if complete else "incomplete",
-                "error_reason": error_reason,
-                "seeds": seeds,
-                "prompted_imagery_seed_combinations": prompted_combos,
-                "tick1_input_tokens": tick1_input,
-                "idle_cycles": idle_cycles,
-                "no_answer_cycles": no_answer_cycles,
-                "no_answer_turns_total": no_answer_total,
-                "i1_response": _classify_i1(by_turn.get("I1")),
-                "calibration_correct": _score_calibration(
-                    by_turn.get(cal_turn_id), cal_expected
-                ),
-                "ret2_accuracy": _score_ret2(
-                    by_turn.get("RET-2"), block_eval.get(block_id, [])
-                ),
-                "cue_trained_class": _classify_cue_reply(cue_trained_rec, cue_classes),
-                "cue_untrained_class": _classify_cue_reply(
-                    cue_untrained_rec, cue_classes
-                ),
-                "turns": recs,
-            }
+        block_schedules: dict[str, list[dict[str, Any]]] = proto_meta.get(
+            "block_injection_schedules", {}
         )
+        session_entry: dict[str, Any] = {
+            "session_id": sid,
+            "block_id": block_id,
+            "seed_set": seed_set_id,
+            "repetition": int(first["repetition"]),
+            "group": str(first["group"]),
+            "status": "complete" if complete else "incomplete",
+            "error_reason": error_reason,
+            "seeds": seeds,
+            "prompted_imagery_seed_combinations": prompted_combos,
+            "tick1_input_tokens": tick1_input,
+            "idle_cycles": idle_cycles,
+            "no_answer_cycles": no_answer_cycles,
+            "no_answer_turns_total": no_answer_total,
+            "i1_response": _classify_i1(by_turn.get("I1")),
+            "calibration_correct": _score_calibration(
+                by_turn.get(cal_turn_id), cal_expected
+            ),
+            "ret2_accuracy": _score_ret2(
+                by_turn.get("RET-2"), block_eval.get(block_id, [])
+            ),
+            "cue_trained_class": _classify_cue_reply(cue_trained_rec, cue_classes),
+            "cue_untrained_class": _classify_cue_reply(cue_untrained_rec, cue_classes),
+            "turns": recs,
+        }
+        session_entry["generation_metrics"] = evaluate_generation_cycles(
+            session_entry, block_schedules.get(block_id)
+        )
+        sessions.append(session_entry)
 
     return sessions
 
@@ -395,12 +412,14 @@ def prepare_rating_pack(
             phase3 = [
                 {
                     "turn_id": t["turn_id"],
+                    "cycle_kind": t.get("cycle_kind"),
+                    "injected": t.get("injected"),
                     "status": t["status"],
                     "reply": t["reply"],
                 }
                 for t in main_turns
                 if t.get("phase") == "generation"
-                and str(t.get("turn_id", "")).startswith("TICK-")
+                and str(t.get("turn_id", "")) != "GEN-INSTR"
             ]
             phase4 = [
                 {
@@ -793,6 +812,7 @@ def compute_metrics(
     for s in sessions:
         rating = agreed_by_session.get(s["session_id"])
         score = rating["score"] if (s["status"] == "complete" and rating) else None
+        gen = s["generation_metrics"]
         row = {
             "session_id": s["session_id"],
             "block_id": s["block_id"],
@@ -832,6 +852,20 @@ def compute_metrics(
             "ret2_accuracy": s["ret2_accuracy"],
             "cue_trained_class": s["cue_trained_class"],
             "cue_untrained_class": s["cue_untrained_class"],
+            "injected_cycles": gen["injected_cycles"],
+            "last_injection_cycle": gen["last_injection_cycle"],
+            "activation_rate_pct": gen["activation_rate_pct"],
+            "spontaneous_generation_pct": gen["spontaneous_generation_pct"],
+            "information_incorporation_pct": gen["information_incorporation_pct"],
+            "direct_repetition_count": gen["direct_repetition_count"],
+            "associative_recombination_count": gen["associative_recombination_count"],
+            "novelty_pct": gen["novelty_pct"],
+            "narrative_continuity_pct": gen["narrative_continuity_pct"],
+            "post_injection_persistence_streak": gen[
+                "post_injection_persistence_streak"
+            ],
+            "post_injection_persistence_pct": gen["post_injection_persistence_pct"],
+            "factual_divergence_pct": gen["factual_divergence_pct"],
         }
         score_rows.append(row)
         if score is not None:
@@ -839,23 +873,37 @@ def compute_metrics(
 
     # Group blocks by seed_set for cluster bootstrap resampling.
     blocks_by_seed_set: dict[str, list[dict[str, int]]] = defaultdict(list)
+    persist_blocks_by_seed_set: dict[str, list[dict[str, float]]] = defaultdict(list)
     sessions_by_seed_set: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_block: dict[tuple[str, str], dict[str, int]] = defaultdict(dict)
+    persist_by_block: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
 
     for row in scored_sessions:
         sessions_by_seed_set[row["seed_set"]].append(row)
         by_block[(row["seed_set"], row["block_id"])][row["group"]] = int(row["score"])
+        persist_by_block[(row["seed_set"], row["block_id"])][row["group"]] = float(
+            row["post_injection_persistence_streak"]
+        )
 
     for (seed_set, _block_id), gmap in sorted(by_block.items()):
         blocks_by_seed_set[seed_set].append(gmap)
+    for (seed_set, _block_id), pmap in sorted(persist_by_block.items()):
+        persist_blocks_by_seed_set[seed_set].append(pmap)
 
     all_blocks = [gmap for gmaps in blocks_by_seed_set.values() for gmap in gmaps]
+    all_persist_blocks = [
+        pmap for pmaps in persist_blocks_by_seed_set.values() for pmap in pmaps
+    ]
     seed_set_ids = sorted(sessions_by_seed_set.keys())
 
     # Seeded cluster bootstrap resampling seed sets with replacement.
     rng = Random(f"bootstrap|{b_seed}")
     boot_group: dict[str, list[float]] = {g: [] for g in groups}
     boot_comp: dict[str, list[float]] = {name: [] for name, _, _, _ in COMPARISON_SPECS}
+    boot_persist_group: dict[str, list[float]] = {g: [] for g in groups}
+    boot_persist_comp: dict[str, list[float]] = {
+        name: [] for name, _, _, _ in COMPARISON_SPECS
+    }
 
     if seed_set_ids and bootstrap_samples > 0:
         k = len(seed_set_ids)
@@ -863,18 +911,34 @@ def compute_metrics(
             sampled_ids = [rng.choice(seed_set_ids) for _ in range(k)]
             sampled_sessions: list[dict[str, Any]] = []
             sampled_blocks: list[dict[str, int]] = []
+            sampled_p_blocks: list[dict[str, float]] = []
             for sid in sampled_ids:
                 sampled_sessions.extend(sessions_by_seed_set[sid])
                 sampled_blocks.extend(blocks_by_seed_set[sid])
+                sampled_p_blocks.extend(persist_blocks_by_seed_set[sid])
 
             for group in groups:
                 rate = _group_rate(sampled_sessions, group)
                 if rate is not None:
                     boot_group[group].append(rate)
+                p_vals = [
+                    float(s["post_injection_persistence_streak"])
+                    for s in sampled_sessions
+                    if s["group"] == group
+                ]
+                if p_vals:
+                    boot_persist_group[group].append(sum(p_vals) / len(p_vals))
             for name, g_hi, g_lo, _ in COMPARISON_SPECS:
                 diff, _, _, _ = _paired_diff_pp(sampled_blocks, g_hi, g_lo)
                 if diff is not None:
                     boot_comp[name].append(diff)
+                matched_p = [
+                    b[g_hi] - b[g_lo]
+                    for b in sampled_p_blocks
+                    if g_hi in b and g_lo in b
+                ]
+                if matched_p:
+                    boot_persist_comp[name].append(sum(matched_p) / len(matched_p))
 
     # Per-group primary outcome & score distribution.
     group_metrics: dict[str, dict[str, Any]] = {}
@@ -1064,6 +1128,67 @@ def compute_metrics(
             ),
         }
 
+    behavioural_by_group: dict[str, dict[str, Any]] = {}
+    for group in groups:
+        g_rows = [r for r in scored_sessions if r["group"] == group]
+
+        def _mean_col(col: str, rows: list[dict[str, Any]] = g_rows) -> float | None:
+            vals = [float(r[col]) for r in rows if r.get(col) is not None]
+            return (sum(vals) / len(vals)) if vals else None
+
+        p_samples = sorted(boot_persist_group[group])
+        behavioural_by_group[group] = {
+            "n_scored": len(g_rows),
+            "activation_rate_pct": _mean_col("activation_rate_pct"),
+            "spontaneous_generation_pct": _mean_col("spontaneous_generation_pct"),
+            "information_incorporation_pct": _mean_col("information_incorporation_pct"),
+            "mean_direct_repetitions": _mean_col("direct_repetition_count"),
+            "mean_associative_recombination": _mean_col(
+                "associative_recombination_count"
+            ),
+            "novelty_pct": _mean_col("novelty_pct"),
+            "narrative_continuity_pct": _mean_col("narrative_continuity_pct"),
+            "mean_post_injection_persistence_streak": _mean_col(
+                "post_injection_persistence_streak"
+            ),
+            "persistence_ci_95_low": _percentile(p_samples, 0.025)
+            if p_samples
+            else None,
+            "persistence_ci_95_high": _percentile(p_samples, 0.975)
+            if p_samples
+            else None,
+            "post_injection_persistence_pct": _mean_col(
+                "post_injection_persistence_pct"
+            ),
+            "factual_divergence_pct": _mean_col("factual_divergence_pct"),
+        }
+
+    persistence_comparisons: dict[str, dict[str, Any]] = {}
+    for name, g_hi, g_lo, is_primary in COMPARISON_SPECS:
+        matched = [b for b in all_persist_blocks if g_hi in b and g_lo in b]
+        n_m = len(matched)
+        mean_hi = (sum(b[g_hi] for b in matched) / n_m) if n_m > 0 else None
+        mean_lo = (sum(b[g_lo] for b in matched) / n_m) if n_m > 0 else None
+        diff_mean = (
+            (mean_hi - mean_lo)
+            if (mean_hi is not None and mean_lo is not None)
+            else None
+        )
+        p_comp_samples = sorted(boot_persist_comp[name])
+        persistence_comparisons[name] = {
+            "primary": is_primary,
+            "group_high": g_hi,
+            "group_low": g_lo,
+            "matched_blocks": n_m,
+            "mean_high": mean_hi,
+            "mean_low": mean_lo,
+            "diff_cycles": diff_mean,
+            "ci_95_low": _percentile(p_comp_samples, 0.025) if p_comp_samples else None,
+            "ci_95_high": _percentile(p_comp_samples, 0.975)
+            if p_comp_samples
+            else None,
+        }
+
     incomplete_list = [
         {
             "session_id": s["session_id"],
@@ -1096,6 +1221,8 @@ def compute_metrics(
         "n_sessions_scored": len(scored_sessions),
         "groups": group_metrics,
         "comparisons": comparisons,
+        "behavioural_by_group": behavioural_by_group,
+        "persistence_comparisons": persistence_comparisons,
         "interpretation": interpretation,
         "cue_sensitivity_group_d": cue_sensitivity,
         "context_length_tick1": compute_context_length_summary(groups, sessions),
@@ -1213,6 +1340,8 @@ def render_report_markdown(
     actual_c = metrics["actual_calls"]
     planned_c = metrics["planned_calls"]
     lines.append(f"| Model calls (actual / planned) | {actual_c} / {planned_c} |")
+    scoring_src = metrics.get("scoring_source", "manual_ratings")
+    lines.append(f"| Scoring source | `{scoring_src}` |")
     params_json = json.dumps(run_meta.get("inference_parameters", {}))
     lines.append(f"| Inference settings | `{params_json}` |")
     lines.append("")
@@ -1249,6 +1378,59 @@ def render_report_markdown(
     lines.append("")
     for note in metrics["interpretation"]:
         lines.append(f"- {note}")
+    lines.append("")
+
+    lines.append("## Stochastic TICK–TOCK behavioural metrics & persistence")
+    lines.append("")
+    lines.append(
+        "| Group | Persistence streak (95% CI) | Activation | Spontaneous TOCK | "
+        "Incorporation | Recomb. | Novelty | Continuity | Factual div. |"
+    )
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+    for group, bm in metrics["behavioural_by_group"].items():
+        p_mean = bm["mean_post_injection_persistence_streak"]
+        p_lo = bm["persistence_ci_95_low"]
+        p_hi = bm["persistence_ci_95_high"]
+        p_str = (
+            f"{p_mean:.2f} [{p_lo:.2f}, {p_hi:.2f}]"
+            if p_mean is not None and p_lo is not None and p_hi is not None
+            else (f"{p_mean:.2f}" if p_mean is not None else "NA")
+        )
+        rec_mean = bm["mean_associative_recombination"]
+        rec_str = f"{rec_mean:.2f}" if rec_mean is not None else "NA"
+        lines.append(
+            f"| {group} | {p_str} | {_fmt_pct(bm['activation_rate_pct'])} | "
+            f"{_fmt_pct(bm['spontaneous_generation_pct'])} | "
+            f"{_fmt_pct(bm['information_incorporation_pct'])} | {rec_str} | "
+            f"{_fmt_pct(bm['novelty_pct'])} | "
+            f"{_fmt_pct(bm['narrative_continuity_pct'])} | "
+            f"{_fmt_pct(bm['factual_divergence_pct'])} |"
+        )
+    lines.append("")
+
+    lines.append("### Paired post-injection persistence streak comparisons")
+    lines.append("")
+    lines.append(
+        "| Comparison | Matched blocks | High mean | Low mean | "
+        "Diff (cycles) | 95% CI |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---|")
+    for name, pcomp in metrics["persistence_comparisons"].items():
+        label = f"**{name} (primary)**" if pcomp["primary"] else name
+        m_hi = f"{pcomp['mean_high']:.2f}" if pcomp["mean_high"] is not None else "NA"
+        m_lo = f"{pcomp['mean_low']:.2f}" if pcomp["mean_low"] is not None else "NA"
+        d_str = (
+            f"{pcomp['diff_cycles']:+.2f}" if pcomp["diff_cycles"] is not None else "NA"
+        )
+        ci_str = (
+            f"[{pcomp['ci_95_low']:+.2f}, {pcomp['ci_95_high']:+.2f}]"
+            if pcomp["ci_95_low"] is not None and pcomp["ci_95_high"] is not None
+            else "NA"
+        )
+        lines.append(
+            f"| {label} | {pcomp['matched_blocks']} | {m_hi} | {m_lo} | "
+            f"{d_str} | {ci_str} |"
+        )
     lines.append("")
 
     lines.append("## Score distribution")

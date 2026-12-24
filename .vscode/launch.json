@@ -5,16 +5,17 @@
       "name": "Hypnosis: Run experiment",
       "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/src/hypnosis/main.py",
+      "program": "${workspaceFolder}/src/main.py",
       "cwd": "${workspaceFolder}",
       "env": { "PYTHONPATH": "${workspaceFolder}:${workspaceFolder}/src" },
       "console": "integratedTerminal"
     },
     {
-      "name": "Reporting: Generate figures",
+      "name": "Hypnosis: Report only",
       "type": "debugpy",
       "request": "launch",
-      "program": "${workspaceFolder}/src/reporting/main.py",
+      "program": "${workspaceFolder}/src/main.py",
+      "args": ["--report-only"],
       "cwd": "${workspaceFolder}",
       "env": { "PYTHONPATH": "${workspaceFolder}:${workspaceFolder}/src" },
       "console": "integratedTerminal"

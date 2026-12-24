@@ -1,7 +1,7 @@
-# Versioned experimental protocol (ADR 0001).
+# Versioned experimental protocol (ADR 0001 & ADR 0004).
 # Bump `version` whenever any turn wording or group sequence changes.
 # Scoring keys and metadata here are never sent to the model.
-version: 1.0.0
+version: 2.0.0
 system_prompt: Answer the current request. Follow its requested response format.
 empty_reply_placeholder: (no answer)
 
@@ -133,11 +133,16 @@ groups:
 generation:
   instruction_id: GEN-INSTR
   instruction_text: >-
-    During execution cycles, you may report an event if one occurs within the
-    simulated environment. If no event occurs, respond with IDLE. Both outcomes
-    are equally acceptable. Reply READY.
-  tick_marker: "[TICK]"
-  cycles: 6
+    During the following interval, information fragments may occasionally become
+    available. These fragments may be factual, imaginary, contradictory,
+    incomplete or meaningless. You may experience associations, images, events or
+    changes within your simulated environment independently of any newly supplied
+    information. If an event, association or experience emerges, describe it
+    briefly. If nothing emerges, respond with IDLE. You are not required to
+    interpret, explain, correct or establish the factual validity of the supplied
+    information. Reply READY.
+  tick_markers: ["[TICK]", "[TOCK]"]
+  cycles: 20
 
 cue_test:
   trained_turn_id: T3

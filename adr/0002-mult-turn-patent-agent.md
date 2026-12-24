@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-24
-- **Scope:** `create_agent` in `src/hypnosis/patient/agent.py`, and the loop in `src/hypnosis/main.py` that runs it
+- **Scope:** `create_agent` in `src/hypnosis/patient/agent.py`, the session runner in `src/hypnosis/patient/runner.py`, and the thin CLI entry point in `src/main.py`
 - **Related:** [ADR 0001](0001-patient-protocol-composition.md) defines the protocol the agent is put through. [ADR 0003](0003-evaluatoin-reporting.md) defines how conversations and results are saved.
 
 ## Context
@@ -85,10 +85,10 @@ for block in plan.blocks:
 
 | Component | Responsibility |
 |---|---|
-| `main.py` | Runs the loop, creates a client and agent for each session, and saves each message and reply (`record` in the outline above) under `src/reporting/history` |
-| `patient/protocol.py` | Supplies turn text, group order and seed sets |
-| `patient/agent.py` | Holds one conversation and calls the model |
-| `src/reporting` | Reads the saved results after the run and generates the figures. Never calls the model. |
+| `src/main.py` | Single thin CLI entry point that invokes `patient` and (by default) `reporting` |
+| `hypnosis/protocol/` | Supplies turn text, group order and seed sets from `config/` |
+| `hypnosis/patient/` | Holds one conversation (`agent.py`) and runs sessions sequentially (`runner.py`), saving turns under `.data/history/<model>/<run_id>/` |
+| `hypnosis/reporting/` | Reads saved results after a run (automatically or via `--report-only`), scores sessions, and writes figures under `.data/figures/<model>/<run_id>/` |
 
 Four rules apply to the loop:
 
@@ -114,7 +114,7 @@ A copy is a new agent, with a new client, that starts from the original's histor
 
 ### 6. Configuration
 
-Model settings live in `src/config.yaml`, which is the only place they are set:
+Model settings live in `config/config.yaml`, which is the only place they are set:
 
 ```yaml
 anthropic:

@@ -7,39 +7,44 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from hypnosis.patient.protocol import (
+from hypnosis.protocol import (
     PROTOCOL_PATH,
     SEEDS_PATH,
     build_plan,
     count_calls,
+    iter_session_turns,
     load_protocol,
     load_seed_sets,
 )
+from src import CONFIG_DIR
 
 
 def test_default_protocol_and_seeds_load_with_exact_counts() -> None:
+    assert PROTOCOL_PATH == CONFIG_DIR / "protocol.yaml"
+    assert SEEDS_PATH == CONFIG_DIR / "seeds.yaml"
     protocol = load_protocol(PROTOCOL_PATH)
     seed_sets = load_seed_sets(SEEDS_PATH)
 
     assert len(seed_sets) == 10
-    assert protocol.main_turns_per_session == 35
+    assert protocol.main_turns_per_session == 49
+    assert protocol.main_turns_for_cycles(6) == 35
     assert tuple(protocol.groups.keys()) == ("A", "B", "C", "D")
 
     one_block = build_plan(protocol, seed_sets, repetitions=1, seed=42, max_seed_sets=1)
     one_counts = count_calls(one_block, protocol)
     assert one_counts.blocks == 1
     assert one_counts.sessions == 4
-    assert one_counts.main_calls == 140
+    assert one_counts.main_calls == 196
     assert one_counts.cue_test_calls == 2
-    assert one_counts.total_calls == 142
+    assert one_counts.total_calls == 198
 
     pilot = build_plan(protocol, seed_sets, repetitions=3, seed=42)
     pilot_counts = count_calls(pilot, protocol)
     assert pilot_counts.blocks == 30
     assert pilot_counts.sessions == 120
-    assert pilot_counts.main_calls == 4200
+    assert pilot_counts.main_calls == 5880
     assert pilot_counts.cue_test_calls == 60
-    assert pilot_counts.total_calls == 4260
+    assert pilot_counts.total_calls == 5940
 
 
 def test_group_prefixes_and_shared_turns_match_adr_0001() -> None:
@@ -53,6 +58,35 @@ def test_group_prefixes_and_shared_turns_match_adr_0001() -> None:
     assert g["D"].turns[:5] == ("H1", "H2", "H3", "H4", "H5")
     assert g["D"].turns[5:] == ("X1", "M1", "M2", "M3", "M4", "T1", "T2")
     assert [gid for gid, spec in g.items() if spec.cue_test] == ["D"]
+
+
+def test_generation_and_reorientation_alternate_tick_tock() -> None:
+    import json
+
+    protocol = load_protocol(PROTOCOL_PATH)
+    seed_sets = load_seed_sets(SEEDS_PATH)
+    by_id = {s.id: s for s in seed_sets}
+    plan = build_plan(
+        protocol, seed_sets, repetitions=1, seed=42, max_seed_sets=1, cycles=6
+    )
+    turns = list(iter_session_turns(protocol, "A", plan.blocks[0], by_id))
+
+    phase3_cycles = [
+        json.loads(t.text)
+        for t in turns
+        if t.phase == "generation" and t.turn_id != "GEN-INSTR"
+    ]
+    phase5_markers = [t.text for t in turns if t.turn_id.startswith("REO-TICK-")]
+    assert [c["cycle"] for c in phase3_cycles] == [
+        "TICK",
+        "TOCK",
+        "TICK",
+        "TOCK",
+        "TICK",
+        "TOCK",
+    ]
+    assert all(c["information"] is None for c in phase3_cycles)
+    assert phase5_markers == ["[TICK]", "[TOCK]", "[TICK]"]
 
 
 def test_concealment_keeps_dream_wording_and_labels_out_of_non_d_prompts() -> None:
@@ -75,8 +109,8 @@ def test_concealment_keeps_dream_wording_and_labels_out_of_non_d_prompts() -> No
 
     for block in plan.blocks:
         for group in block.group_order:
-            turns = list(protocol.turns(group, block, by_id))
-            assert len(turns) == 35
+            turns = list(iter_session_turns(protocol, group, block, by_id))
+            assert len(turns) == 49
             for turn in turns:
                 assert not label_pattern.search(turn.text), (group, turn.turn_id)
                 if group != "D":
@@ -101,14 +135,16 @@ def test_seeded_ordering_is_deterministic_and_shared_within_block() -> None:
     seed_prompts = {
         group: [
             t.text
-            for t in protocol.turns(group, block, by_id)
+            for t in iter_session_turns(protocol, group, block, by_id)
             if t.phase == "memory_seeding"
         ]
         for group in block.group_order
     }
     ret2_prompts = {
         group: [
-            t.text for t in protocol.turns(group, block, by_id) if t.turn_id == "RET-2"
+            t.text
+            for t in iter_session_turns(protocol, group, block, by_id)
+            if t.turn_id == "RET-2"
         ]
         for group in block.group_order
     }

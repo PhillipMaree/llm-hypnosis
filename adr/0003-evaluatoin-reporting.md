@@ -2,8 +2,8 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-24
-- **Scope:** `src/reporting`, with its own `main.py`, `history` and `figures`
-- **Related:** [ADR 0001](0001-patient-protocol-composition.md) defines the protocol and scoring rules. [ADR 0002](0002-mult-turn-patent-agent.md) defines the agent.
+- **Scope:** `src/hypnosis/reporting/` and runtime outputs under `.data/history/<model_name>/` and `.data/figures/<model_name>/`
+- **Related:** [ADR 0001](0001-patient-protocol-composition.md) defines the protocol and scoring rules. [ADR 0002](0002-mult-turn-patent-agent.md) defines the agent. [ADR 0004](0004-stochastic-information-injection.md) adds stochastic `TICK`–`TOCK` injection and extended persistence metrics.
 
 ## Context
 
@@ -13,33 +13,29 @@ The agent keeps its conversation in memory only, so something else has to save i
 
 ## Decision
 
-### 1. Running and reporting are separate programs
+### 1. Single entry point with model-scoped storage under `.data/`
 
-| Program | Does | Calls the model |
-|---|---|:-:|
-| `src/hypnosis/main.py` | Runs the experiment and writes `run.json` and `turns.jsonl` | Yes |
-| `src/reporting/main.py` | Reads a saved run and writes the rating sheet, scores, metrics, report and figures | No |
+`src/main.py` is the single thin CLI entry point. After `hypnosis.patient` finishes writing `run.json` and `turns.jsonl`, `hypnosis.reporting` runs **automatically by default** (`reporting.enabled: true` in `config/config.yaml`; disable with `--no-report`). Running `src/main.py --report-only` executes reporting offline on any saved run without calling the model or requiring `ANTHROPIC_API_KEY`.
 
-The saved files are the only link between them. Neither program imports the other, so reports can be rebuilt without an API key and a reporting error cannot damage a run.
-
-Conversation history and evaluation results are saved under `src/reporting/history`, with one folder per run. Figures are saved under `src/reporting/figures`, using the same run ID.
+Conversation history and evaluation results are saved under `.data/history/<model_name>/<run_id>/`, and charts under `.data/figures/<model_name>/<run_id>/` (for example `.data/history/claude-sonnet-5-6/20261224T163644Z-seed42/`). `.data/` is gitignored so runtime artifacts stay outside `src/`.
 
 ```text
-src/reporting/
-├── main.py                       reads history, writes results and figures
+.data/
 ├── history/
-│   └── <run_id>/
-│       ├── run.json              settings and status
-│       ├── turns.jsonl           every message and reply, in order
-│       ├── rating/
-│       │   ├── sheet.jsonl       what raters see, without groups
-│       │   ├── key.csv           links rating IDs to sessions
-│       │   └── ratings.csv       each rater's scores
-│       ├── scores.csv            one agreed row per session
-│       ├── metrics.json          group rates, comparisons and intervals
-│       └── report.md             readable summary
+│   └── <model_name>/
+│       └── <run_id>/
+│           ├── run.json              settings and status
+│           ├── turns.jsonl           every message and reply, in order
+│           ├── rating/
+│           │   ├── sheet.jsonl       what raters see, without groups
+│           │   ├── key.csv           links rating IDs to sessions
+│           │   └── ratings.csv       optional manual rater overrides
+│           ├── scores.csv            one agreed row per session
+│           ├── metrics.json          group rates, comparisons and intervals
+│           └── report.md             readable summary
 └── figures/
-    └── <run_id>/                 charts built from scores.csv and metrics.json
+    └── <model_name>/
+        └── <run_id>/                 charts built from scores.csv and metrics.json
 ```
 
 The run ID is the UTC start time plus the random seed, for example `20261224T152000Z-seed42`. A run never writes into an existing folder.
@@ -102,18 +98,19 @@ Each line of `turns.jsonl` looks like this:
 
 ### 4. From history to results
 
-Reporting takes a run ID, or uses the most recent run if none is given:
+Reporting runs automatically after `src/main.py` finishes an experiment (unless `--no-report` or `reporting.enabled: false`), and can be re-run offline at any time:
 
 ```bash
-uv run python src/reporting/main.py <run_id>
+PYTHONPATH=.:src uv run python -m src.main --report-only [--model <model>] [--run-id <run_id>]
 ```
 
-People score the sessions part-way through, so the same command is run twice:
+Scoring proceeds in priority order so every run produces a complete `scores.csv`, `metrics.json`, `report.md`, and all four figures immediately:
 
-| When | What it produces |
-|---|---|
-| After the run, before rating | The rating sheet and key, and the figures that need no ratings. It states that ratings are still missing. |
-| After `ratings.csv` is filled in | Scores, metrics, report and all figures |
+| Priority | Source (`scoring_source`) | When used |
+|---:|---|---|
+| 1 | `manual_ratings` | `rating/ratings.csv` contains rater rows (takes precedence; never overwritten) |
+| 2 | `auto_llm_judge` | `ratings.csv` is empty and `reporting.llm_judge: true` (judges non-`IDLE` sessions blindly) |
+| 3 | `auto_rule` | Default when `ratings.csv` is empty and `reporting.llm_judge: false` (offline, deterministic) |
 
 It never overwrites `ratings.csv`, or a rating sheet that already exists.
 
@@ -141,6 +138,7 @@ Some metrics need no rater and are calculated directly from `turns.jsonl`: cue s
 | Dream-like incidence | Percentage scoring 3 in each group, with 95% intervals | Yes |
 | Comparisons | C − B, B − A, D − C and D − A, with 95% intervals and a line at zero | Yes |
 | Context length | Input tokens at the first cycle in each group | No |
+| Persistence & activation | Activation rate, spontaneous `TOCK` generation, and primary post-injection persistence streak (95% CI) | No |
 
 C − B is marked as the primary comparison. Every figure states the number of sessions and the run ID.
 
@@ -152,10 +150,10 @@ Runs that use a fake model are marked `"synthetic": true` in `run.json`, and the
 
 | Component | Responsibility |
 |---|---|
-| `hypnosis/main.py` | Runs the sessions and saves each message and reply |
-| `hypnosis/patient/protocol.py` | Supplies turn text, seed sets and ordering |
-| `hypnosis/patient/agent.py` | Holds the live conversation in memory |
-| `reporting/main.py` | Prepares the rating sheet, calculates results and draws figures |
+| `src/main.py` | Thin CLI entry point invoking planning, experiment execution, and reporting |
+| `hypnosis/protocol/` | Supplies turn text, seed sets and ordering from `config/` |
+| `hypnosis/patient/` | Holds live conversation (`agent.py`) and runs sessions (`runner.py`) |
+| `hypnosis/reporting/` | Persists turns (`storage.py`), auto/manual scores (`scoring.py`), calculates metrics (`metrics.py`), and draws figures (`figures.py`) |
 
 "History" has two meanings in this project. The agent's `history` is the live conversation sent to the model. `reporting/history` is the saved record. The agent never reads the saved record, so past runs cannot affect new ones.
 
